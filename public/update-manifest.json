@@ -1,0 +1,22 @@
+{
+  "version": "1.0.11",
+  "timestamp": "2025-07-31T15:49:31.978Z",
+  "changes": [
+    "🚀 Enhanced APK notification support",
+    "🔔 Background daily reminders",
+    "📱 Auto permission requests for APK",
+    "⚡ Improved performance and stability",
+    "🎯 Better offline support"
+  ],
+  "downloadUrl": "https://registry.npmjs.org/progresspulse-pwa/-/progresspulse-pwa-1.0.11.tgz",
+  "size": 2097152,
+  "critical": false,
+  "rollout": {
+    "percentage": 100,
+    "regions": [
+      "global"
+    ]
+  },
+  "buildHash": "6028444510d8dc37",
+  "deploymentTime": 1753976971994
+}
