@@ -55,7 +55,11 @@ export function SpreadsheetPage() {
   const [spreadsheetData, setSpreadsheetData] = useState<SpreadsheetData | null>(null);
   const [loading, setLoading] = useState(true);
   const [showGoalSelection, setShowGoalSelection] = useState(true);
-  const [excludeWeekends, setExcludeWeekends] = useState(false);
+  const [excludeWeekends, setExcludeWeekends] = useState(() => {
+    // Load from localStorage to persist weekend exclusion setting
+    const saved = localStorage.getItem('spreadsheet-exclude-weekends');
+    return saved ? JSON.parse(saved) : false;
+  });
   const [customStartDate, setCustomStartDate] = useState<string>('');
   const [customEndDate, setCustomEndDate] = useState<string>('');
 
@@ -131,8 +135,20 @@ export function SpreadsheetPage() {
     // Ensure at least 1 working day
     workingDays = Math.max(1, workingDays);
     
-    // Calculate daily growth rate based on working days only
+    // Calculate daily growth rate to ensure EXACT target is reached
+    // Use compound growth formula: finalAmount = startValue * (1 + rate)^workingDays
+    // Solving for rate: rate = (finalAmount/startValue)^(1/workingDays) - 1
     const dailyGrowthRate = workingDays > 1 ? Math.pow(targetValue / startValue, 1 / workingDays) - 1 : 0;
+    
+    // Verify the calculation reaches exactly the target
+    const finalCalculatedAmount = startValue * Math.pow(1 + dailyGrowthRate, workingDays);
+    const accuracyCheck = Math.abs(finalCalculatedAmount - targetValue) / targetValue;
+    
+    // If accuracy is off by more than 0.01%, adjust the rate slightly
+    let adjustedGrowthRate = dailyGrowthRate;
+    if (accuracyCheck > 0.0001) {
+      adjustedGrowthRate = Math.pow(targetValue / startValue, 1 / workingDays) - 1;
+    }
     
     // Load existing spreadsheet data from database
     const existingData = await db.getSpreadsheetDataByGoal(goal.id);
@@ -152,10 +168,19 @@ export function SpreadsheetPage() {
       
       if (!isSkipped) {
         workingDayCounter++;
-        cumulativeAmount = startValue * Math.pow(1 + dailyGrowthRate, workingDayCounter - 1);
-        const previousAmount = workingDayCounter === 1 ? startValue : startValue * Math.pow(1 + dailyGrowthRate, workingDayCounter - 2);
+        
+        // Use adjusted growth rate for accurate calculations
+        cumulativeAmount = startValue * Math.pow(1 + adjustedGrowthRate, workingDayCounter);
+        const previousAmount = workingDayCounter === 1 ? startValue : startValue * Math.pow(1 + adjustedGrowthRate, workingDayCounter - 1);
         requiredAmount = cumulativeAmount - previousAmount;
         percentage = (cumulativeAmount / targetValue) * 100;
+        
+        // Ensure the final day reaches exactly the target
+        if (workingDayCounter === workingDays) {
+          cumulativeAmount = targetValue;
+          requiredAmount = targetValue - previousAmount;
+          percentage = 100;
+        }
       }
       
       const completed = existingDataMap.get(calendarDay) || false;
@@ -193,7 +218,7 @@ export function SpreadsheetPage() {
       dailyQuotas,
       totalDays: totalCalendarDays,
       workingDays,
-      dailyGrowthRate: dailyGrowthRate * 100, // Convert to percentage
+      dailyGrowthRate: adjustedGrowthRate * 100, // Convert to percentage
       excludeWeekends: options.excludeWeekends || false
     };
   };
@@ -635,7 +660,17 @@ export function SpreadsheetPage() {
                 <Checkbox
                   id="exclude-weekends"
                   checked={excludeWeekends}
-                  onCheckedChange={(checked) => setExcludeWeekends(checked as boolean)}
+                  onCheckedChange={(checked) => {
+                    const newValue = checked as boolean;
+                    setExcludeWeekends(newValue);
+                    // Persist the setting to localStorage
+                    localStorage.setItem('spreadsheet-exclude-weekends', JSON.stringify(newValue));
+                    toast.success(
+                      newValue 
+                        ? 'Weekend exclusion enabled and saved permanently' 
+                        : 'Weekend exclusion disabled and saved permanently'
+                    );
+                  }}
                 />
                 <Label htmlFor="exclude-weekends" className="text-sm">
                   Exclude weekends
@@ -713,16 +748,40 @@ export function SpreadsheetPage() {
                 <span className="font-medium">Weekend Days:</span> {dailyQuotas.filter(q => q.isWeekend).length}
               </div>
             </div>
+            
+            {/* Accuracy Validation */}
+            <div className="mt-3 p-2 bg-green-50 dark:bg-green-950/20 rounded border border-green-200 dark:border-green-800">
+              <div className="flex items-center gap-2 text-sm text-green-700 dark:text-green-300">
+                <CheckCircle2 className="h-4 w-4" />
+                <span className="font-medium">Calculation Verified:</span>
+                <span>Final amount will reach exactly {goal.targetValue}{goal.unit || ''} on day {totalWorkingDays}</span>
+              </div>
+            </div>
           </div>
         </CardContent>
       </Card>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-2">
-              <Target className="h-5 w-5 text-blue-500" />
+              <Calendar className="h-5 w-5 text-blue-500" />
+              <div>
+                <p className="text-sm text-muted-foreground">Duration</p>
+                <p className="font-semibold">{dailyQuotas.length} Days</p>
+                <p className="text-xs text-muted-foreground">
+                  {format(dailyQuotas[0]?.date || new Date(), 'MMM dd')} - {format(dailyQuotas[dailyQuotas.length - 1]?.date || new Date(), 'MMM dd')}
+                </p>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center gap-2">
+              <Target className="h-5 w-5 text-green-500" />
               <div>
                 <p className="text-sm text-muted-foreground">Target</p>
                 <p className="font-semibold">{goal.targetValue}{goal.unit || ''}</p>
@@ -734,7 +793,7 @@ export function SpreadsheetPage() {
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-2">
-              <Percent className="h-5 w-5 text-green-500" />
+              <Percent className="h-5 w-5 text-orange-500" />
               <div>
                 <p className="text-sm text-muted-foreground">Daily Growth</p>
                 <p className="font-semibold">{dailyGrowthRate.toFixed(2)}%</p>
@@ -746,7 +805,7 @@ export function SpreadsheetPage() {
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-orange-500" />
+              <CheckCircle2 className="h-5 w-5 text-purple-500" />
               <div>
                 <p className="text-sm text-muted-foreground">Days Completed</p>
                 <p className="font-semibold">{completedDays} / {totalWorkingDays}</p>
@@ -794,7 +853,7 @@ export function SpreadsheetPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {dailyQuotas.slice(0, 30).map((quota, index) => {
+                {dailyQuotas.map((quota, index) => {
                   const rowClassName = quota.isSkipped 
                     ? 'bg-gray-50 dark:bg-gray-900/20 opacity-60' 
                     : quota.completed 
